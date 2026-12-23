@@ -1,0 +1,55 @@
+"""Web UI. Run: streamlit run app.py"""
+import uuid
+
+import streamlit as st
+from langgraph.types import Command
+
+from agent import build_agent, make_llm
+
+st.set_page_config(page_title="Hawk")
+st.title("Hawk")
+st.caption("Demo with made-up companies. Drafts only, nothing is sent. Not legal advice. "
+           "Please do not enter real personal data.")
+
+if "agent" not in st.session_state:
+    st.session_state.agent = build_agent(make_llm())
+    st.session_state.config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+    st.session_state.result = None
+
+agent, config = st.session_state.agent, st.session_state.config
+
+
+def run(payload):
+    with st.spinner("Thinking..."):
+        try:
+            st.session_state.result = agent.invoke(payload, config)
+        except Exception as error:
+            st.error(f"Something went wrong: {type(error).__name__}. Please reload and retry.")
+            st.stop()
+    st.rerun()
+
+
+result = st.session_state.result
+messages = result["messages"] if result else []
+for message in messages:
+    if message.type == "human":
+        st.chat_message("user").write(message.content)
+    elif message.type == "tool" and message.name == "draft_request":
+        st.code(message.content, language=None, wrap_lines=True)
+    elif message.type == "ai" and message.content and not message.tool_calls:
+        st.chat_message("assistant").write(message.content)
+
+waiting = bool(result and "__interrupt__" in result)
+if waiting:
+    st.warning("Approve drafting this request?")
+    for args in result["__interrupt__"][0].value["args"]:
+        st.json(args)
+    yes, no = st.columns(2)
+    if yes.button("Approve", type="primary"):
+        run(Command(resume="yes"))
+    if no.button("Reject"):
+        run(Command(resume="no"))
+
+text = st.chat_input("Describe your data request", disabled=waiting)
+if text:
+    run({"messages": [("user", text)]})

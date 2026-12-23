@@ -80,13 +80,27 @@ def build_agent(llm):
                                 tool_call_id=c["id"]) for c in last.tool_calls]
         return Command(goto="llm", update={"messages": rejected})
 
+    def after_tools(state):
+        last = state["messages"][-1]
+        if last.name == "draft_request" and last.content.startswith("Request "):
+            return "finish"
+        return "llm"
+
+    def finish(state):
+        # Fixed text, so the model cannot claim the email was sent
+        text = ("Your draft is ready above. Nothing has been sent: "
+                "review it, then send it from your own email.")
+        return {"messages": [AIMessage(content=text)]}
+
     graph = StateGraph(MessagesState)
     graph.add_node("llm", call_llm)
     graph.add_node("tools", ToolNode(TOOLS))
     graph.add_node("approval", approval, destinations=("tools", "llm", END))
     graph.add_edge(START, "llm")
     graph.add_conditional_edges("llm", route_after_llm, ["tools", "approval", END])
-    graph.add_edge("tools", "llm")
+    graph.add_node("finish", finish)
+    graph.add_conditional_edges("tools", after_tools, ["finish", "llm"])
+    graph.add_edge("finish", END)
     return graph.compile(checkpointer=MemorySaver())
 
 
