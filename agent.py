@@ -1,11 +1,11 @@
-from langchain_core.messages import SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, interrupt
 import re
 
-from tools import draft_request, find_company
+from tools import draft_request, find_company, lookup_company
 
 MODEL = "qwen2.5:3b"  # use "qwen2.5:7b" if you have 16 GB RAM or more
 
@@ -29,10 +29,22 @@ def find_numbers(text):
     return {n.replace(" ", "") for n in re.findall(r"\d(?:[\d ]*\d)?", text)}
 
 
-def changed_numbers(args_list, messages):
+def find_errors(args_list, messages):
     typed = "\n".join(m.content for m in messages if m.type == "human")
-    used = " \n".join(args.get("details", "") for args in args_list)
-    return find_numbers(used) - find_numbers(typed)
+    errors = []
+    for args in args_list:
+        company = args.get("company_name", "").strip().lower()
+        name = args.get("user_name", "").strip().lower()
+        details = args.get("details", "").strip()
+        if lookup_company(company) is None or company not in typed.lower():
+            errors.append("Company is missing or not in our list. Tell the user; do not guess another.")
+        if not name or name not in typed.lower():
+            errors.append("The user never gave this name. Ask for their name.")
+        if not details:
+            errors.append(f"details is empty. Copy the user's account information from: {typed}")
+        if find_numbers(details) - find_numbers(typed):
+            errors.append(f"YOU changed a number. Use exactly these digits: {find_numbers(typed)}")
+    return errors
 
 def build_agent(llm):
     llm_with_tools = llm.bind_tools(TOOLS)
@@ -52,14 +64,15 @@ def build_agent(llm):
     def approval(state):
         last = state["messages"][-1]
         calls = [c["args"] for c in last.tool_calls if c["name"] == "draft_request"]
-        wrong = changed_numbers(calls, state["messages"])
-        if wrong:
-            typed = "\n".join(m.content for m in state["messages"] if m.type == "human")
-            message = (f"Error: YOU changed a number; the user made no mistake. "
-                       f"Call draft_request again using exactly these digits: {find_numbers(typed)}. "
-                       f"Do not ask the user.")
-            errors = [ToolMessage(content=message, tool_call_id=c["id"]) for c in last.tool_calls]
-            return Command(goto="llm", update={"messages": errors})
+        errors = find_errors(calls, state["messages"])
+        if errors:
+            replies = [ToolMessage(content="Error: " + " ".join(errors), tool_call_id=c["id"])
+                       for c in last.tool_calls]
+            if any("Company is missing" in e or "never gave" in e for e in errors):
+                question = ("To draft this, I need your name and a company from my list "
+                            "(ShopKart, QuickPay or FoodDash). Please give me both.")
+                return Command(goto=END, update={"messages": replies + [AIMessage(content=question)]})
+            return Command(goto="llm", update={"messages": replies})
         answer = interrupt({"question": "Approve drafting this request?", "args": calls})
         if answer == "yes":
             return Command(goto="tools")
@@ -70,7 +83,7 @@ def build_agent(llm):
     graph = StateGraph(MessagesState)
     graph.add_node("llm", call_llm)
     graph.add_node("tools", ToolNode(TOOLS))
-    graph.add_node("approval", approval, destinations=("tools", "llm"))
+    graph.add_node("approval", approval, destinations=("tools", "llm", END))
     graph.add_edge(START, "llm")
     graph.add_conditional_edges("llm", route_after_llm, ["tools", "approval", END])
     graph.add_edge("tools", "llm")
