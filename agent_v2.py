@@ -27,7 +27,27 @@ PENALTIES = """The Act sets a maximum penalty for each kind of breach:
 - A person (Data Principal) breaking their own duties: up to Rs 10,000
 - Breaking a voluntary undertaking: up to the limit for the original breach
 - Any other breach of the Act or Rules: up to Rs 50 crore
+
 The Board decides the amount, after an inquiry, if the breach is significant."""
+
+HELP = """I am Hawk, a demo assistant for your data rights under India's DPDP Act. I can:
+- draft a request to access, correct or erase your personal data (ShopKart, QuickPay or FoodDash, all made-up companies)
+- answer questions about the Act, such as penalties or withdrawing consent
+
+Try: "I am Asha, delete my data from ShopKart". Nothing is ever sent for you."""
+
+# Greetings and "who are you" style messages, matched against the whole message
+ABOUT = re.compile(
+    r"(?:(?:hi|hii|hello|hey)\b[\s,!.]*)?"
+    r"(?:who are you|what are you|what (?:can|do) you do(?: for me)?|how can you help(?: me)?|"
+    r"(?:what|which) services? (?:are you|you are|do you|you) (?:providing|provide|offering|offer)|help)?"
+    r"[\s?!.]*")
+
+
+def is_about_hawk(text):
+    text = text.strip().lower()
+    return bool(text) and ABOUT.fullmatch(text) is not None
+
 
 ANSWER_PROMPT = """Answer the question in at most 4 simple sentences, using only the
 sections of the DPDP Act below. Name the section you used. If they do not contain
@@ -79,7 +99,7 @@ def current_request_text(messages):
     for message in messages:
         if message.type == "tool" or message.additional_kwargs.get("done"):
             texts = []
-        elif message.type == "human":
+        elif message.type == "human" and not is_about_hawk(message.content):
             texts.append(message.content)
     return "\n".join(texts)
 
@@ -131,6 +151,8 @@ def build_agent(llm, sections=None):
     extractor = llm.with_structured_output(Request)
 
     def understand(state):
+        if is_about_hawk(state["messages"][-1].content):
+            return Command(goto=END, update={"messages": [AIMessage(content=HELP)]})
         typed = current_request_text(state["messages"])
         if is_general_question(typed):
             return Command(goto="answer")
