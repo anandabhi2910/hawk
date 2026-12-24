@@ -1,7 +1,10 @@
 # Hawk (work in progress)
 
 An agent that drafts personal data requests (access, correction, erasure) for Indian users.
-Built with LangGraph and a local model (qwen2.5:3b on Ollama).
+**Live demo:** https://hawk312.streamlit.app/
+
+Built with LangGraph. The live app uses the Gemini API (free tier); without an API key it runs on
+a local model (qwen2.5:3b on Ollama).
 
 Drafts for any company. ShopKart, QuickPay and FoodDash are made-up demo companies with
 example emails; for others you add the grievance email yourself. It only drafts; nothing is sent. Not legal advice.
@@ -37,4 +40,4 @@ These question sets were used while building, so they are not unseen tests.
 Put the Act PDF at `data/act.pdf`.
 
 ## Next
-Deployment with a hosted model, then testing with real users.
+Testing with real users.

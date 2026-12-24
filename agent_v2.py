@@ -118,6 +118,21 @@ def stated(value, text):
     return value if value and value.lower() in text.lower() else ""
 
 
+# "name Asha", "my name is Asha", "Name: Asha" at the start or after punctuation,
+# so "company name is ..." is not read as the user's name
+SAYS_NAME = re.compile(r"(?:^|[,.;\n]\s*)(?i:(?:my )?name(?: is)?)(?:\s*[:=-]\s*|\s+)"
+                       r"([A-Za-z']+(?: [A-Z][A-Za-z']+)?)")
+NOT_NAMES = {"is", "wrong", "misspelled", "spelled", "spelt", "incorrect", "not", "and"}
+
+
+def said_name(text):
+    """Read the name straight from the message, for when the model misses it."""
+    match = SAYS_NAME.search(text.strip())
+    if not match or match.group(1).split()[0].lower() in NOT_NAMES:
+        return ""
+    return match.group(1)
+
+
 def merge(pending, request, latest):
     """Combine the newest message with the unfinished request.
 
@@ -127,7 +142,7 @@ def merge(pending, request, latest):
     company = named[0] if len(named) == 1 else stated(request.company_name, latest)
     if NOT_A_NAME.fullmatch(company.lower()):
         company = ""
-    name = stated(request.user_name, latest)
+    name = stated(request.user_name, latest) or said_name(latest)
     short = len(latest.split()) <= 3  # "ShopKart" or "Ravi" only fills a gap
 
     if request.request_type in SECTION_FOR and not (pending.get("type") and short):
