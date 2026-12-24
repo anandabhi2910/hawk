@@ -25,5 +25,15 @@ DPDP data rights commence on 13 May 2027.
 Both sets have now been used for design decisions, so neither is unseen for the
 new design. Its details and numbers are copied by code, so those checks pass by construction.
 
+## Act citations and rights questions
+- Drafts cite Section 11 (access) or Section 12 (correction, erasure) of the DPDP Act
+- Rights questions are answered from a keyword search over the Act
+- Penalty questions are answered by code from the Act's Schedule
+- `eval_kb.py`: right section in the top 3 for 19/20 questions
+- `eval_qa.py`: 8/8 on section and key fact
+
+These question sets were used while building, so they are not unseen tests.
+Put the Act PDF at `data/act.pdf`.
+
 ## Next
-Knowledge base over the Act and Rules (`kb.py`), not yet connected to the agent.
+Deployment with a hosted model, then testing with real users.

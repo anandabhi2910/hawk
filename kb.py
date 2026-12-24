@@ -37,7 +37,18 @@ def tokens(text):
     return [w[:6] for w in words if w not in STOP]  # crude stemming
 
 
+SYNONYMS = {"delete": "erasure", "deleted": "erasure", "remove": "erasure", "wipe": "erasure",
+            "see": "obtain summary", "wrong": "correction", "fix": "correction", "complain": "grievance"}
+
+
+def expand(query):
+    """Add the Act's own words for everyday ones."""
+    extra = [SYNONYMS[w] for w in re.findall(r"[a-z]+", query.lower()) if w in SYNONYMS]
+    return " ".join([query] + extra)
+
+
 def search(query, sections, k=3):
+    query = expand(query)
     docs = [Counter(tokens(s["text"])) for s in sections]
     average = sum(sum(d.values()) for d in docs) / len(docs)
     scores = []
