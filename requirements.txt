@@ -3,3 +3,4 @@ langgraph
 langchain-ollama
 streamlit
 pypdf
+langchain-google-genai

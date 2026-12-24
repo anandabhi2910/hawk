@@ -1,3 +1,5 @@
 .venv/
 __pycache__/
-data/
+data/*
+!data/act.pdf
+.streamlit/secrets.toml

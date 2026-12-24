@@ -1,4 +1,5 @@
 """One-call design: the model only extracts three fields, code does the rest."""
+import os
 import re
 from pathlib import Path
 from typing import Literal
@@ -56,6 +57,18 @@ class Request(BaseModel):
 
 
 def make_llm():
+    """Hosted model when an API key is set, otherwise the local one."""
+    if os.environ.get("GOOGLE_API_KEY"):
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        def hosted(name):
+            return ChatGoogleGenerativeAI(model=name, temperature=0, thinking_level="minimal",
+                                          timeout=30, max_retries=2)
+
+        first = os.environ.get("HAWK_MODEL", "gemini-3.5-flash-lite")
+        second = os.environ.get("HAWK_FALLBACK", "gemma-4-26b-a4b-it")
+        # if the first model is overloaded or over its limit, try the second
+        return hosted(first).with_fallbacks([hosted(second)])
     from langchain_ollama import ChatOllama
     return ChatOllama(model=MODEL, temperature=0, num_ctx=8192)
 
@@ -92,6 +105,14 @@ def act_sections():
     if not path.exists():
         return []
     return [s for s in load(path.parent) if s["source"] == "act"]
+
+
+def plain_text(reply):
+    """Some hosted models return a list of blocks instead of a string."""
+    if isinstance(reply.content, str):
+        return reply.content
+    return "".join(b.get("text", "") for b in reply.content
+                   if isinstance(b, dict) and b.get("type") == "text")
 
 
 def is_general_question(text):
@@ -139,7 +160,7 @@ def build_agent(llm, sections=None):
         reply = llm.invoke(ANSWER_PROMPT + context + "\n\nQuestion: " + asked)
         used = ", ".join(str(h["number"]) for h in hits)
         # Code adds the sources and the date, so they are always right
-        return {"messages": [finished(f"{reply.content}\n\nSections searched: {used} of the "
+        return {"messages": [finished(f"{plain_text(reply)}\n\nSections searched: {used} of the "
                                       f"DPDP Act, 2023. {NOT_IN_FORCE} Not legal advice.")]}
 
     def approval(state):

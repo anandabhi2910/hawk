@@ -1,4 +1,5 @@
 """Web UI. Run: streamlit run app.py"""
+import os
 import uuid
 
 import streamlit as st
@@ -8,8 +9,15 @@ from agent_v2 import build_agent, make_llm
 
 st.set_page_config(page_title="Hawk")
 st.title("Hawk")
+
+MAX_MESSAGES = 15  # protects the free API limit
+
+try:  # on Streamlit Cloud the key is stored in the app's secrets
+    os.environ.setdefault("GOOGLE_API_KEY", st.secrets["GOOGLE_API_KEY"])
+except Exception:
+    pass  # no key: use the local model
 st.caption("Demo with made-up companies. Drafts only, nothing is sent. Not legal advice. "
-           "Please do not enter real personal data.")
+           "Messages may be sent to an online AI service, so do not enter real personal data.")
 
 if "agent" not in st.session_state:
     st.session_state.agent = build_agent(make_llm())
@@ -24,7 +32,8 @@ def run(payload):
         try:
             st.session_state.result = agent.invoke(payload, config)
         except Exception as error:
-            st.error(f"Something went wrong: {type(error).__name__}. Please reload and retry.")
+            st.error("The free AI service is busy or has hit its limit. Wait a minute, then send "
+                     f"your message again. ({type(error).__name__})")
             st.stop()
     st.rerun()
 
@@ -50,6 +59,9 @@ if waiting:
     if no.button("Reject"):
         run(Command(resume="no"))
 
-text = st.chat_input("Describe your data request", disabled=waiting)
+limit_reached = sum(m.type == "human" for m in messages) >= MAX_MESSAGES
+if limit_reached:
+    st.info("Message limit reached for this demo session.")
+text = st.chat_input("Describe your data request", disabled=waiting or limit_reached)
 if text:
     run({"messages": [("user", text)]})
