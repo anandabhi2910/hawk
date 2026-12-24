@@ -49,6 +49,17 @@ def is_about_hawk(text):
     return bool(text) and ABOUT.fullmatch(text) is not None
 
 
+CANNOT_ACT = ("I can't delete or send anything myself. I draft the request and you send it. "
+              "This demo only covers ShopKart, QuickPay and FoodDash, which are made-up companies.")
+
+
+def asks_hawk_to_act(text):
+    """"Can you delete my data?" with none of our companies named."""
+    text = text.strip().lower()
+    return (re.match(r"(?:can|could|will) (?:you|u) (?:delete|erase|remove|send)\b", text) is not None
+            and not any(company in text for company in COMPANIES))
+
+
 ANSWER_PROMPT = """Answer the question in at most 4 simple sentences, using only the
 sections of the DPDP Act below. Name the section you used. If they do not contain
 the answer, say you could not find it.
@@ -110,11 +121,18 @@ def check_request(request, typed):
         return "I can only draft requests to access, correct or erase your personal data."
     company = request.company_name.strip().lower()
     name = request.user_name.strip().lower()
+    unlisted = company and company in typed.lower() and lookup_company(company) is None
     missing = []
     if not name or name not in typed.lower():
         missing.append("your name")
     if lookup_company(company) is None or company not in typed.lower():
         missing.append("a company from my list (ShopKart, QuickPay or FoodDash)")
+    if unlisted:
+        reply = (f"I don't have {request.company_name.strip()} in my list. This demo only drafts "
+                 "for ShopKart, QuickPay and FoodDash, which are made-up companies.")
+        if "your name" in missing:
+            return reply + " To try it, tell me your name and pick one of them."
+        return reply + " To try it, pick one of them."
     if missing:
         return "To draft this, I need " + " and ".join(missing) + "."
     return None
@@ -153,12 +171,18 @@ def build_agent(llm, sections=None):
     def understand(state):
         if is_about_hawk(state["messages"][-1].content):
             return Command(goto=END, update={"messages": [AIMessage(content=HELP)]})
+        latest = state["messages"][-1].content
+        if asks_hawk_to_act(latest):
+            return Command(goto=END, update={"messages": [finished(CANNOT_ACT)]})
         typed = current_request_text(state["messages"])
         if is_general_question(typed):
             return Command(goto="answer")
         request = extractor.invoke(PROMPT + typed)
         if request.request_type == "question":
             return Command(goto="answer")
+        named = [company for company in COMPANIES if company in latest.lower()]
+        if len(named) == 1:
+            request.company_name = named[0]
         question = check_request(request, typed)
         if question:
             reply = finished(question) if request.request_type == "other" else AIMessage(content=question)
