@@ -16,8 +16,14 @@ try:  # on Streamlit Cloud the key is stored in the app's secrets
     os.environ.setdefault("GOOGLE_API_KEY", st.secrets["GOOGLE_API_KEY"])
 except Exception:
     pass  # no key: use the local model
-st.caption("Demo with made-up companies. Drafts only, nothing is sent. Not legal advice. "
-           "Messages may be sent to an online AI service, so do not enter real personal data.")
+if os.environ.get("GOOGLE_API_KEY"):
+    model_note = ("Messages are sent to Google's Gemini API (free tier). Google may use them to "
+                  "improve its products, and human reviewers may read them.")
+else:
+    model_note = "Messages are processed by a model on this computer."
+st.caption("Drafts a data request to any company. Drafts only, nothing is sent. Not legal advice.")
+st.warning(model_note + " Do not enter real personal data: use a made-up name "
+           "and change it after copying the draft.")
 
 if "agent" not in st.session_state:
     st.session_state.agent = build_agent(make_llm())

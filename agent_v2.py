@@ -11,7 +11,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
 from kb import load, search
-from tools import COMPANIES, add_log, lookup_company, make_draft
+from tools import COMPANIES, add_log, company_for, lookup_company, make_draft
 
 MODEL = "qwen2.5:3b"
 
@@ -31,10 +31,10 @@ PENALTIES = """The Act sets a maximum penalty for each kind of breach:
 The Board decides the amount, after an inquiry, if the breach is significant."""
 
 HELP = """I am Hawk, a demo assistant for your data rights under India's DPDP Act. I can:
-- draft a request to access, correct or erase your personal data (ShopKart, QuickPay or FoodDash, all made-up companies)
+- draft a request to any company to access, correct or erase your personal data
 - answer questions about the Act, such as penalties or withdrawing consent
 
-Try: "I am Asha, delete my data from ShopKart". Nothing is ever sent for you."""
+Try: "I am Asha, delete my data from ShopKart" (a made-up demo company). Nothing is ever sent for you."""
 
 # Greetings and "who are you" style messages, matched against the whole message
 ABOUT = re.compile(
@@ -50,7 +50,7 @@ def is_about_hawk(text):
 
 
 CANNOT_ACT = ("I can't delete or send anything myself. I draft the request and you send it. "
-              "This demo only covers ShopKart, QuickPay and FoodDash, which are made-up companies.")
+              "Tell me your name and the company, for example: I am Asha, delete my data from ShopKart.")
 
 
 def asks_hawk_to_act(text):
@@ -108,6 +108,11 @@ class State(MessagesState):
     pending: dict  # the unfinished request: type, name, company, details
 
 
+# Words the model may return as a "company" that name nobody
+NOT_A_NAME = re.compile(r"(?:(?:a|an|the|any|this|that|my|some|your) )*"
+                        r"(?:company|companies|app|website|site|service|them|it|they)?")
+
+
 def stated(value, text):
     """Keep an extracted value only if the user really typed it."""
     value = value.strip()
@@ -121,6 +126,8 @@ def merge(pending, request, latest):
     """
     named = [company for company in COMPANIES if company in latest.lower()]
     company = named[0] if len(named) == 1 else stated(request.company_name, latest)
+    if NOT_A_NAME.fullmatch(company.lower()):
+        company = ""
     name = stated(request.user_name, latest)
     short = len(latest.split()) <= 3  # "ShopKart" or "Ravi" only fills a gap
 
@@ -133,7 +140,7 @@ def merge(pending, request, latest):
         return None
     old = pending["company"]
     details = pending["details"]
-    if company and old and lookup_company(old) is None and old.lower() in details.lower():
+    if company and old and company.lower() != old.lower() and old.lower() in details.lower():
         # don't send one company a request that talks about another
         details = f"Request for {pending['type']} of my personal data."
     return {**pending, "details": details, "name": name or pending["name"],
@@ -142,18 +149,11 @@ def merge(pending, request, latest):
 
 def check_request(pending):
     """Return a question for the user if something is missing, else None."""
-    company = pending["company"]
     missing = []
     if not pending["name"]:
         missing.append("your name")
-    if lookup_company(company) is None:
-        if company:
-            reply = (f"I don't have {company} in my list. This demo only drafts for ShopKart, "
-                     "QuickPay and FoodDash, which are made-up companies.")
-            if missing:
-                return reply + " To try it, tell me your name and pick one of them."
-            return reply + " To try it, pick one of them."
-        missing.append("a company from my list (ShopKart, QuickPay or FoodDash)")
+    if not pending["company"]:
+        missing.append("the company's name")
     if missing:
         return "To draft this, I need " + " and ".join(missing) + "."
     return None
@@ -238,7 +238,7 @@ def build_agent(llm, sections=None):
 
     def draft(state):
         args = state["messages"][-1].additional_kwargs["draft_args"]
-        company = lookup_company(args["company_name"])
+        company = company_for(args["company_name"])
         req_id = add_log(args["company_name"].lower(), args["request_type"])
         text = make_draft(company, args["request_type"], args["user_name"], args["details"])
         section = SECTION_FOR[args["request_type"]]
@@ -246,6 +246,8 @@ def build_agent(llm, sections=None):
                             "Digital Personal Data Protection Act, 2023.\n\nPlease acknowledge")
         note = (f"{NOT_IN_FORCE} "
                 "Until then this request is not enforceable under DPDP.")
+        if lookup_company(args["company_name"]) is None:
+            note += " Add the company's grievance email (see its privacy policy) before sending."
         return {"pending": {}, "messages": [
             ToolMessage(content=f"Request {req_id} drafted (not sent):\n\n{text}\n\n{note}",
                         name="draft_request", tool_call_id=req_id),

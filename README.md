@@ -3,7 +3,8 @@
 An agent that drafts personal data requests (access, correction, erasure) for Indian users.
 Built with LangGraph and a local model (qwen2.5:3b on Ollama).
 
-Demo uses made-up companies. It only drafts; nothing is sent. Not legal advice.
+Drafts for any company. ShopKart, QuickPay and FoodDash are made-up demo companies with
+example emails; for others you add the grievance email yourself. It only drafts; nothing is sent. Not legal advice.
 DPDP data rights commence on 13 May 2027.
 
 ## How it works

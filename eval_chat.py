@@ -17,6 +17,8 @@ CHATS = [
     (["delete my data from QuickPay", "Ravi"], ("erasure", "quickpay", "ravi"), None),
     (["I want a copy of my data", "I am Meena, FoodDash"], ("access", "fooddash", "meena"), None),
     (["I am Sam, delete my data", "write me a poem"], None, None),
+    (["I am Alexander, delete my data from Facebook"], ("erasure", "facebook", "alexander"), None),
+    (["I am Meena, delete my data from a company"], None, None),
 ]
 
 agent = build_agent(make_llm())

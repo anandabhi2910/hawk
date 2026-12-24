@@ -22,6 +22,12 @@ def lookup_company(name):
     return COMPANIES.get(name.strip().lower())
 
 
+def company_for(name):
+    """A listed company, or any other one with the email left for the user to fill in."""
+    return lookup_company(name) or {"name": name.strip(),
+                                    "grievance_email": "[add the company's grievance email]"}
+
+
 def make_draft(company, request_type, user_name, details):
     ask = REQUEST_TYPES[request_type]
     return (
