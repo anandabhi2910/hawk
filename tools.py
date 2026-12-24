@@ -30,12 +30,13 @@ def company_for(name):
 
 def make_draft(company, request_type, user_name, details):
     ask = REQUEST_TYPES[request_type]
+    extra = f"Details: {details}\n" if details else ""
     return (
         f"To: {company['grievance_email']}\n"
         f"Subject: Personal data {request_type} request\n\n"
         f"Dear {company['name']} team,\n\n"
         f"I, {user_name}, request {ask}.\n"
-        f"Details: {details}\n\n"
+        f"{extra}\n"
         f"Please acknowledge this request.\n\n"
         f"Regards,\n{user_name}"
     )

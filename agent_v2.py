@@ -49,15 +49,14 @@ def is_about_hawk(text):
     return bool(text) and ABOUT.fullmatch(text) is not None
 
 
-CANNOT_ACT = ("I can't delete or send anything myself. I draft the request and you send it. "
-              "Tell me your name and the company, for example: I am Asha, delete my data from ShopKart.")
+# "Can you delete / draft ...?" is a polite request, not a question about the law
+POLITE = re.compile(r"(?:can|could|will) (?:you|u) (?:please )?(delete|erase|remove|send|draft|write|make)\b")
 
 
-def asks_hawk_to_act(text):
-    """"Can you delete my data?" with none of our companies named."""
-    text = text.strip().lower()
-    return (re.match(r"(?:can|could|will) (?:you|u) (?:delete|erase|remove|send)\b", text) is not None
-            and not any(company in text for company in COMPANIES))
+def polite_request(text):
+    """Return the verb of a "can you ...?" request, or None."""
+    match = POLITE.match(text.strip().lower())
+    return match.group(1) if match else None
 
 
 ANSWER_PROMPT = """Answer the question in at most 4 simple sentences, using only the
@@ -131,13 +130,17 @@ def merge(pending, request, latest):
     name = stated(request.user_name, latest)
     short = len(latest.split()) <= 3  # "ShopKart" or "Ravi" only fills a gap
 
-    if request.request_type in SECTION_FOR and not (pending and short):
+    if request.request_type in SECTION_FOR and not (pending.get("type") and short):
         # A new request: its type and words replace the old ones
         return {"type": request.request_type, "details": latest,
                 "name": name or pending.get("name", ""),
                 "company": company or pending.get("company", "")}
-    if not pending or not (name or company):
+    if not (name or company):
         return None
+    if not pending:
+        if len(latest.split()) > 8:  # a long unrelated message, not just "name X, company Y"
+            return None
+        return {"type": "", "details": "", "name": name, "company": company}
     old = pending["company"]
     details = pending["details"]
     if company and old and company.lower() != old.lower() and old.lower() in details.lower():
@@ -156,7 +159,23 @@ def check_request(pending):
         missing.append("the company's name")
     if missing:
         return "To draft this, I need " + " and ".join(missing) + "."
+    if not pending["type"]:
+        return "Should I ask to see your data, correct it, or delete it?"
     return None
+
+
+# Signs that a sentence identifies the account: a number, an email or an account name
+IDENTIFIES = re.compile(r"\d|@|\b(?:username|user id|customer id|account id|registered|login)\b", re.I)
+
+
+def useful_details(text, request_type):
+    """The part of the user's words worth putting in the email, unchanged, or empty."""
+    if text.startswith("Request for "):
+        return ""  # our own filler, it repeats the first line of the email
+    if request_type == "correction":
+        return text  # the company needs to know what to correct
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", text)
+    return " ".join(s.strip() for s in sentences if IDENTIFIES.search(s))
 
 
 def act_sections():
@@ -193,16 +212,20 @@ def build_agent(llm, sections=None):
 
         if is_about_hawk(latest):
             return reply(HELP)
-        if asks_hawk_to_act(latest):
-            return reply(CANNOT_ACT)
-        if is_general_question(latest):
+        verb = polite_request(latest)
+        if not verb and is_general_question(latest):
             return Command(goto="answer")
         request = extractor.invoke(PROMPT + latest)
+        if verb in ("delete", "erase", "remove"):
+            request.request_type = "erasure"
         if request.request_type == "question":
             return Command(goto="answer")
         updated = merge(pending, request, latest)
         if updated is None:
-            return reply("I can only draft requests to access, correct or erase your personal data.")
+            message = "I can only draft requests to access, correct or erase your personal data."
+            if pending:
+                message += " " + (check_request(pending) or "")
+            return reply(message.strip())
         question = check_request(updated)
         if question:
             return reply(question, pending=updated)
@@ -240,7 +263,8 @@ def build_agent(llm, sections=None):
         args = state["messages"][-1].additional_kwargs["draft_args"]
         company = company_for(args["company_name"])
         req_id = add_log(args["company_name"].lower(), args["request_type"])
-        text = make_draft(company, args["request_type"], args["user_name"], args["details"])
+        text = make_draft(company, args["request_type"], args["user_name"],
+                          useful_details(args["details"], args["request_type"]))
         section = SECTION_FOR[args["request_type"]]
         text = text.replace("Please acknowledge", f"This request refers to Section {section} of the "
                             "Digital Personal Data Protection Act, 2023.\n\nPlease acknowledge")

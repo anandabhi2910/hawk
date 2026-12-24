@@ -19,6 +19,9 @@ CHATS = [
     (["I am Sam, delete my data", "write me a poem"], None, None),
     (["I am Alexander, delete my data from Facebook"], ("erasure", "facebook", "alexander"), None),
     (["I am Meena, delete my data from a company"], None, None),
+    (["Can you delete my data from Unstop, My name is Quantico"], ("erasure", "unstop", "quantico"), None),
+    (["name Quantico, Company: Unstop", "delete my data"], ("erasure", "unstop", "quantico"), None),
+    (["Can you delete my data from Unstop?", "name Quantico"], ("erasure", "unstop", "quantico"), None),
 ]
 
 agent = build_agent(make_llm())
