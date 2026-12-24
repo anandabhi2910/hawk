@@ -7,9 +7,9 @@ Demo uses made-up companies. It only drafts; nothing is sent. Not legal advice.
 DPDP data rights commence on 13 May 2027.
 
 ## How it works
-- The LLM picks tools: find a company, draft a request
-- Code checks the company, name, details and numbers before drafting
-- A human approves every draft
+- One model call extracts the request type, company and name
+- Code checks them, keeps the user's own words as details, and builds the draft
+- A human approves every draft; nothing is sent
 
 ## Run
     pip install -r requirements.txt
@@ -17,8 +17,13 @@ DPDP data rights commence on 13 May 2027.
     streamlit run app.py
 
 ## Evaluation
-`python eval.py`: 12 cases, improved from 6/12 to 10/12 after adding code checks.
-These cases were used for tuning; `eval_unseen.py` holds 10 separate ones.
+| Design | First set (12) | Second set (10) |
+|---|---|---|
+| Tool-calling agent with code checks (`agent.py`) | 10/12 | 7/10 |
+| One-call extraction (`agent_v2.py`) | 11/12 | 10/10 |
+
+Both sets have now been used for design decisions, so neither is unseen for the
+new design. Its details and numbers are copied by code, so those checks pass by construction.
 
 ## Next
 Knowledge base over the Act and Rules (`kb.py`), not yet connected to the agent.

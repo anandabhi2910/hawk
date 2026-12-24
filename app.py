@@ -4,7 +4,7 @@ import uuid
 import streamlit as st
 from langgraph.types import Command
 
-from agent import build_agent, make_llm
+from agent_v2 import build_agent, make_llm
 
 st.set_page_config(page_title="Hawk")
 st.title("Hawk")
