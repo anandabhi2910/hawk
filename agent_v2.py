@@ -104,35 +104,56 @@ def make_llm():
     return ChatOllama(model=MODEL, temperature=0, num_ctx=8192)
 
 
-def current_request_text(messages):
-    """The user's words since the last finished draft, so old requests don't leak in."""
-    texts = []
-    for message in messages:
-        if message.type == "tool" or message.additional_kwargs.get("done"):
-            texts = []
-        elif message.type == "human" and not is_about_hawk(message.content):
-            texts.append(message.content)
-    return "\n".join(texts)
+class State(MessagesState):
+    pending: dict  # the unfinished request: type, name, company, details
 
 
-def check_request(request, typed):
+def stated(value, text):
+    """Keep an extracted value only if the user really typed it."""
+    value = value.strip()
+    return value if value and value.lower() in text.lower() else ""
+
+
+def merge(pending, request, latest):
+    """Combine the newest message with the unfinished request.
+
+    Returns the updated request, or None if the message adds nothing to draft.
+    """
+    named = [company for company in COMPANIES if company in latest.lower()]
+    company = named[0] if len(named) == 1 else stated(request.company_name, latest)
+    name = stated(request.user_name, latest)
+    short = len(latest.split()) <= 3  # "ShopKart" or "Ravi" only fills a gap
+
+    if request.request_type in SECTION_FOR and not (pending and short):
+        # A new request: its type and words replace the old ones
+        return {"type": request.request_type, "details": latest,
+                "name": name or pending.get("name", ""),
+                "company": company or pending.get("company", "")}
+    if not pending or not (name or company):
+        return None
+    old = pending["company"]
+    details = pending["details"]
+    if company and old and lookup_company(old) is None and old.lower() in details.lower():
+        # don't send one company a request that talks about another
+        details = f"Request for {pending['type']} of my personal data."
+    return {**pending, "details": details, "name": name or pending["name"],
+            "company": company or old}
+
+
+def check_request(pending):
     """Return a question for the user if something is missing, else None."""
-    if request.request_type == "other":
-        return "I can only draft requests to access, correct or erase your personal data."
-    company = request.company_name.strip().lower()
-    name = request.user_name.strip().lower()
-    unlisted = company and company in typed.lower() and lookup_company(company) is None
+    company = pending["company"]
     missing = []
-    if not name or name not in typed.lower():
+    if not pending["name"]:
         missing.append("your name")
-    if lookup_company(company) is None or company not in typed.lower():
+    if lookup_company(company) is None:
+        if company:
+            reply = (f"I don't have {company} in my list. This demo only drafts for ShopKart, "
+                     "QuickPay and FoodDash, which are made-up companies.")
+            if missing:
+                return reply + " To try it, tell me your name and pick one of them."
+            return reply + " To try it, pick one of them."
         missing.append("a company from my list (ShopKart, QuickPay or FoodDash)")
-    if unlisted:
-        reply = (f"I don't have {request.company_name.strip()} in my list. This demo only drafts "
-                 "for ShopKart, QuickPay and FoodDash, which are made-up companies.")
-        if "your name" in missing:
-            return reply + " To try it, tell me your name and pick one of them."
-        return reply + " To try it, pick one of them."
     if missing:
         return "To draft this, I need " + " and ".join(missing) + "."
     return None
@@ -159,54 +180,52 @@ def is_general_question(text):
     return text.endswith("?") and not any(company in text for company in COMPANIES)
 
 
-def finished(text):
-    """A reply that ends this request, so its words are not reused in the next one."""
-    return AIMessage(content=text, additional_kwargs={"done": True})
-
-
 def build_agent(llm, sections=None):
     sections = act_sections() if sections is None else sections
     extractor = llm.with_structured_output(Request)
 
     def understand(state):
-        if is_about_hawk(state["messages"][-1].content):
-            return Command(goto=END, update={"messages": [AIMessage(content=HELP)]})
         latest = state["messages"][-1].content
+        pending = state.get("pending") or {}
+
+        def reply(message, **update):
+            return Command(goto=END, update={"messages": [AIMessage(content=message)], **update})
+
+        if is_about_hawk(latest):
+            return reply(HELP)
         if asks_hawk_to_act(latest):
-            return Command(goto=END, update={"messages": [finished(CANNOT_ACT)]})
-        typed = current_request_text(state["messages"])
-        if is_general_question(typed):
+            return reply(CANNOT_ACT)
+        if is_general_question(latest):
             return Command(goto="answer")
-        request = extractor.invoke(PROMPT + typed)
+        request = extractor.invoke(PROMPT + latest)
         if request.request_type == "question":
             return Command(goto="answer")
-        named = [company for company in COMPANIES if company in latest.lower()]
-        if len(named) == 1:
-            request.company_name = named[0]
-        question = check_request(request, typed)
+        updated = merge(pending, request, latest)
+        if updated is None:
+            return reply("I can only draft requests to access, correct or erase your personal data.")
+        question = check_request(updated)
         if question:
-            reply = finished(question) if request.request_type == "other" else AIMessage(content=question)
-            return Command(goto=END, update={"messages": [reply]})
-        args = {"company_name": request.company_name.strip(),
-                "request_type": request.request_type,
-                "user_name": request.user_name.strip(),
-                "details": typed}  # the user's own words, so nothing gets altered
-        return Command(goto="approval", update={"messages": [
+            return reply(question, pending=updated)
+        args = {"company_name": updated["company"],
+                "request_type": updated["type"],
+                "user_name": updated["name"],
+                "details": updated["details"]}  # the user's own words, so nothing gets altered
+        return Command(goto="approval", update={"pending": updated, "messages": [
             AIMessage(content="", additional_kwargs={"draft_args": args})]})
 
     def answer(state):
-        asked = current_request_text(state["messages"])
+        asked = state["messages"][-1].content
         if re.search(r"\b(penalt\w*|fine|fines)\b", asked.lower()):
-            return {"messages": [finished(f"{PENALTIES}\n\nSections searched: 33 of the "
+            return {"messages": [AIMessage(content=f"{PENALTIES}\n\nSections searched: 33 of the "
                                           f"DPDP Act, 2023. {NOT_IN_FORCE} Not legal advice.")]}
         if not sections:
-            return {"messages": [finished("I can't answer yet: data/act.pdf is missing.")]}
+            return {"messages": [AIMessage(content="I can't answer yet: data/act.pdf is missing.")]}
         hits = search(asked, sections)
         context = "\n\n".join(f"Section {h['number']}: {h['text'][:5000]}" for h in hits)
         reply = llm.invoke(ANSWER_PROMPT + context + "\n\nQuestion: " + asked)
         used = ", ".join(str(h["number"]) for h in hits)
         # Code adds the sources and the date, so they are always right
-        return {"messages": [finished(f"{plain_text(reply)}\n\nSections searched: {used} of the "
+        return {"messages": [AIMessage(content=f"{plain_text(reply)}\n\nSections searched: {used} of the "
                                       f"DPDP Act, 2023. {NOT_IN_FORCE} Not legal advice.")]}
 
     def approval(state):
@@ -227,13 +246,13 @@ def build_agent(llm, sections=None):
                             "Digital Personal Data Protection Act, 2023.\n\nPlease acknowledge")
         note = (f"{NOT_IN_FORCE} "
                 "Until then this request is not enforceable under DPDP.")
-        return {"messages": [
+        return {"pending": {}, "messages": [
             ToolMessage(content=f"Request {req_id} drafted (not sent):\n\n{text}\n\n{note}",
                         name="draft_request", tool_call_id=req_id),
             AIMessage(content="Your draft is ready above. Nothing has been sent: "
                               "review it, then send it from your own email.")]}
 
-    graph = StateGraph(MessagesState)
+    graph = StateGraph(State)
     graph.add_node("understand", understand, destinations=("approval", "answer", END))
     graph.add_node("approval", approval, destinations=("draft", END))
     graph.add_node("draft", draft)
